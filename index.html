@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document Reader</title>
+<meta name="claude:search" content="A reader for password-locked PDF documents. Pick a document from the list, enter its password, then highlight, draw and type notes on the pages with a toolbar of tools, colors, undo and zoom. Annotations are erased when the document is closed. Also known as a PDF annotator or locked document viewer.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&display=swap">
+<style>
+  :root {
+    --ink: #171212;
+    --brand-font: "Trajan Pro 3", "Trajan Pro", Trajan, Cinzel, Georgia, "Times New Roman", serif;
+    --muted: #5d6b79;
+    --line: #d5dbe2;
+    --paper: #faf7f4;
+    --card: #ffffff;
+    --bar: #161313;
+    --bar-2: #332d2c;
+    --accent: #a72e29;
+    --accent-dark: #7f1f1b;
+    --focus: #f2b84b;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: var(--brand-font);
+    color: var(--ink);
+    background: var(--paper);
+    -webkit-user-select: none; user-select: none;
+  }
+  button, input, textarea { font: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  /* ---------- Library ---------- */
+  .library { min-height: 100%; padding: 48px 24px 64px; }
+  .library-inner { max-width: 760px; margin: 0 auto; }
+  .library header { display: flex; align-items: center; gap: 22px;
+    border-bottom: 3px solid var(--accent); padding-bottom: 14px; margin-bottom: 22px; }
+  .library h1 { font-size: 34px; margin: 0; letter-spacing: 1px; color: var(--accent); }
+  .library .sub { margin: 6px 0 0; color: var(--muted); }
+  .library header .head { flex: 1; min-width: 0; }
+  .library .school { margin: 0 0 4px; font-size: 14px; letter-spacing: 3px; text-transform: uppercase; color: var(--ink); }
+  .brand-logo { width: 104px; height: auto; flex: none; }
+  .bar-logo { height: 34px; width: auto; background: #fff; border-radius: 50%; padding: 3px; }
+  /* Passwords and typed notes stay in a plain face so capitals and lowercase can be told apart. */
+  .field { font-family: Arial, Helvetica, sans-serif; }
+  .doc-list { display: grid; gap: 10px; }
+  .doc {
+    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 16px;
+    width: 100%; text-align: left; padding: 16px 18px;
+    background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--accent);
+    border-radius: 4px; color: inherit;
+  }
+  .doc:hover { border-color: var(--ink); border-left-color: var(--accent-dark); }
+  .doc-icon { font-size: 12px; font-weight: 700; letter-spacing: 1px; color: var(--accent); }
+  .doc-title { font-size: 19px; font-weight: 600; }
+  .doc-lock { font-size: 13px; color: var(--muted); }
+  .muted { color: var(--muted); }
+
+  /* ---------- Buttons and fields ---------- */
+  .btn { padding: 10px 18px; border-radius: 4px; border: 1px solid var(--ink); background: var(--card); color: var(--ink); font-weight: 600; }
+  .btn:hover { background: #eceff2; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-dark); }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .btn.small { padding: 6px 12px; font-size: 14px; }
+  .field { width: 100%; padding: 11px 12px; font-size: 17px; border: 1px solid #8894a0; border-radius: 4px; background: #fff; color: var(--ink);
+    -webkit-user-select: text; user-select: text; }
+
+  /* ---------- Modal ---------- */
+  .modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+    background: rgba(22, 19, 19, .62); padding: 20px; }
+  .modal-card { width: 100%; max-width: 430px; background: var(--card); border-radius: 6px; padding: 26px; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+  .dialog h2 { margin: 0 0 6px; font-size: 22px; color: var(--accent); }
+  .dialog p { margin: 0 0 16px; color: var(--muted); line-height: 1.45; }
+  .dialog .check { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+  .dialog .error { color: #b3261e; min-height: 22px; margin: 10px 0 0; font-weight: 600; }
+  .dialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+
+  /* ---------- Viewer ---------- */
+  .viewer { height: 100%; display: flex; flex-direction: column; background: #ddd6d2; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 12px; background: var(--bar); color: #fff; }
+  .doc-name { font-weight: 600; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; }
+  .group { display: flex; align-items: center; gap: 4px; }
+  .tb { min-height: 38px; padding: 6px 12px; border-radius: 4px; border: 1px solid transparent; background: var(--bar-2); color: #fff; font-size: 14px; font-weight: 600; }
+  .tb:hover { background: #4a4140; }
+  .tb[aria-pressed="true"] { background: #fff; color: var(--bar); }
+  .tb:disabled { opacity: .4; cursor: default; }
+  .tb.close { background: var(--accent); }
+  .tb.close:hover { background: var(--accent-dark); }
+  .swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--bar); box-shadow: 0 0 0 2px #6b6160; padding: 0; }
+  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px #fff; }
+  .size { width: 38px; height: 38px; display: grid; place-items: center; padding: 0; }
+  .size i { display: block; border-radius: 50%; background: currentColor; }
+  .invisible { visibility: hidden; }
+  #zoomLabel { min-width: 48px; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; }
+  #pageLabel { font-size: 14px; color: #d8cfce; font-variant-numeric: tabular-nums; min-width: 96px; text-align: right; }
+
+  #scroller { position: relative; flex: 1; overflow: auto; }
+  #pages { width: max-content; min-width: 100%; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .page { position: relative; isolation: isolate; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.25); flex: none; }
+  .page canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .page .ink { mix-blend-mode: multiply; touch-action: none; cursor: crosshair; }
+  .viewer[data-tool="hand"] .ink { pointer-events: none; }
+  .viewer[data-tool="text"] .ink { cursor: text; }
+  .viewer[data-tool="erase"] .ink { cursor: cell; }
+  .note-editor {
+    position: absolute; z-index: 2; margin: 0; padding: 0; border: 0; resize: none; overflow: hidden; white-space: pre;
+    background: rgba(255, 244, 179, .7); outline: 2px dashed #7a8794; outline-offset: 3px;
+    font-family: Arial, Helvetica, sans-serif; line-height: 1.25; min-width: 60px;
+    -webkit-user-select: text; user-select: text;
+  }
+
+  /* ---------- Teacher tools ---------- */
+  .teacher { min-height: 100%; padding: 40px 24px 64px; -webkit-user-select: text; user-select: text; }
+  .teacher-inner { max-width: 760px; margin: 0 auto; }
+  .teacher h1 { font-size: 30px; margin: 0 0 4px; color: var(--accent); }
+  .teacher h2 { font-size: 18px; margin: 0 0 12px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 20px; margin-top: 18px; }
+  .panel label { display: block; font-weight: 600; margin: 12px 0 6px; }
+  .panel ol { margin: 0; padding-left: 20px; line-height: 1.6; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .row small { display: block; color: var(--muted); font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .status { margin: 12px 0 0; font-weight: 600; min-height: 22px; }
+  .status.bad { color: #b3261e; }
+  .status.good { color: #1c6b3a; }
+  .inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+  code { background: #eceff2; padding: 1px 5px; border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<!-- Library -->
+<main id="library" class="view library">
+  <div class="library-inner">
+    <header>
+      <img class="brand-logo" src="logo.png" alt="Sacred Heart Academy">
+      <div class="head">
+        <p class="school">Sacred Heart Academy</p>
+        <h1>Midterm Exams</h1>
+        <p class="sub">Choose an exam and enter its password to open it.</p>
+      </div>
+      <button id="refreshBtn" class="btn small" type="button">Refresh</button>
+    </header>
+    <div id="docList" class="doc-list"></div>
+  </div>
+</main>
+
+<!-- Viewer -->
+<section id="viewer" class="view viewer" data-tool="hand" hidden>
+  <header class="bar">
+    <img class="bar-logo" src="logo.png" alt="">
+    <button id="closeBtn" class="tb close" type="button">Close</button>
+    <div id="docTitle" class="doc-name"></div>
+    <div class="group" role="group" aria-label="Tools">
+      <button class="tb tool" type="button" data-tool="hand">Scroll</button>
+      <button class="tb tool" type="button" data-tool="hl">Highlight</button>
+      <button class="tb tool" type="button" data-tool="pen">Pen</button>
+      <button class="tb tool" type="button" data-tool="text">Text</button>
+      <button class="tb tool" type="button" data-tool="erase">Erase</button>
+    </div>
+    <div id="colors" class="group" role="group" aria-label="Color"></div>
+    <div id="sizes" class="group" role="group" aria-label="Size"></div>
+    <div class="group">
+      <button id="undoBtn" class="tb" type="button">Undo</button>
+      <button id="redoBtn" class="tb" type="button">Redo</button>
+      <button id="clearBtn" class="tb" type="button">Clear all</button>
+    </div>
+    <div class="group" role="group" aria-label="Zoom">
+      <button id="zoomOut" class="tb" type="button" aria-label="Zoom out">&minus;</button>
+      <span id="zoomLabel">100%</span>
+      <button id="zoomIn" class="tb" type="button" aria-label="Zoom in">+</button>
+    </div>
+    <div id="pageLabel"></div>
+  </header>
+  <div id="scroller"><div id="pages"></div></div>
+</section>
+
+<!-- Teacher tools: open this page with #teacher at the end of the address -->
+<main id="teacher" class="view teacher" hidden>
+  <div class="teacher-inner">
+    <h1>Teacher tools</h1>
+    <p class="muted selfhost">Lock a PDF with a password and add it to the library. Everything on this page happens in your browser; nothing is uploaded from here.</p>
+
+    <div id="hostedNote" class="panel" hidden>
+      <h2>Adding or removing documents</h2>
+      <p>This copy is hosted as a Claude artifact, so documents are added from the chat it was made in. Attach the PDF there, say what title and password it should have, and ask Claude to add it. To remove one or change its password, ask in the same chat.</p>
+    </div>
+
+    <div class="panel selfhost">
+      <h2>Add a document</h2>
+      <form id="addForm">
+        <label for="tTitle">Title students will see</label>
+        <input id="tTitle" class="field" type="text" required>
+        <label for="tFile">PDF file</label>
+        <input id="tFile" type="file" accept="application/pdf,.pdf" required>
+        <label for="tPass">Password for this document</label>
+        <input id="tPass" class="field" type="text" autocomplete="off" required>
+        <div class="inline">
+          <button class="btn primary" type="submit">Lock and add</button>
+        </div>
+        <p id="tStatus" class="status" role="status"></p>
+      </form>
+    </div>
+
+    <div class="panel selfhost">
+      <h2>Documents in the library</h2>
+      <div id="tList"></div>
+      <div class="inline">
+        <button id="tDownload" class="btn" type="button">Download files.json</button>
+        <label class="btn small" style="margin:0">Load an existing files.json
+          <input id="tLoad" type="file" accept="application/json,.json" hidden>
+        </label>
+      </div>
+    </div>
+
+    <div class="panel selfhost">
+      <h2>Publishing changes</h2>
+      <ol>
+        <li>Each time you lock a PDF, a <code>.pdflock</code> file downloads. Upload it into the <code>pdfs</code> folder on your web host.</li>
+        <li>When you are done adding or removing, click <strong>Download files.json</strong> and upload it next to <code>index.html</code>, replacing the old one.</li>
+        <li>To retire a document, remove it here, re-upload <code>files.json</code>, and delete its <code>.pdflock</code> file from the host.</li>
+        <li>To change a password, remove the document and add it again with the new password.</li>
+      </ol>
+    </div>
+    <p style="margin-top:18px"><a href="#">Back to the library</a></p>
+  </div>
+</main>
+
+<div id="modal" class="modal" hidden><div id="modalCard" class="modal-card" role="dialog" aria-modal="true"></div></div>
+
+<script>
+'use strict';
+
+/* ------------------------------------------------------------------
+   Settings
+   ------------------------------------------------------------------ */
+const CONFIG = {
+  hosted: false,
+  manifest: 'files.json',      // list of documents, next to this page
+  pdfFolder: 'pdfs/',          // folder holding the .pdflock files
+  // The PDF engine (pdf.js) ships in the "lib" folder next to this page, so
+  // the kiosk only ever needs to reach this one site.
+  pdfjs: {
+    lib: 'lib/pdf.min.mjs',
+    worker: 'lib/pdf.worker.min.mjs',
+    cMapUrl: 'lib/cmaps/',
+    standardFontDataUrl: 'lib/standard_fonts/',
+    wasmUrl: 'lib/wasm/'
+  }
+};
+
+const PEN_COLORS = ['#111111', '#1d4ed8', '#c81e1e', '#15803d'];
+const HL_COLORS  = ['#ffe94d', '#9df29a', '#ffb3d1', '#a6dcff'];
+const SIZES = {               // as a fraction of the page width
+  pen:  [0.0025, 0.0045, 0.008],
+  hl:   [0.014, 0.022, 0.034],
+  text: [0.018, 0.024, 0.034]
+};
+const ZOOMS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 2.5, 3];
+
+/* ------------------------------------------------------------------
+   Small helpers
+   ------------------------------------------------------------------ */
+const $ = (sel, root = document) => root.querySelector(sel);
+
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  n.append(...kids);
+  return n;
+}
+
+function fail(kind) { return Object.assign(new Error(kind), { kind }); }
+
+function showView(name) {
+  for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== name;
+}
+
+function openModal(node) { $('#modalCard').replaceChildren(node); $('#modal').hidden = false; }
+function closeModal() { $('#modal').hidden = true; $('#modalCard').replaceChildren(); }
+
+function confirmDialog(title, text, okLabel) {
+  return new Promise(resolve => {
+    const done = v => { closeModal(); resolve(v); };
+    const ok = el('button', { class: 'btn primary', type: 'button', text: okLabel, onclick: () => done(true) });
+    openModal(el('div', { class: 'dialog' },
+      el('h2', { text: title }),
+      el('p', { text }),
+      el('div', { class: 'actions' },
+        el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => done(false) }), ok)));
+    ok.focus();
+  });
+}
+
+/* ------------------------------------------------------------------
+   Locking and unlocking (AES-256-GCM, key derived from the password)
+   File layout: "PDFLOCK1" (8 bytes) + salt (16) + iv (12) + ciphertext
+   ------------------------------------------------------------------ */
+const MAGIC = new TextEncoder().encode('PDFLOCK1');
+
+async function deriveKey(password, salt) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+async function encryptPdf(bytes, password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(password, salt);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes));
+  const out = new Uint8Array(36 + ct.length);
+  out.set(MAGIC, 0); out.set(salt, 8); out.set(iv, 24); out.set(ct, 36);
+  return out;
+}
+
+async function decryptPdf(bytes, password) {
+  if (bytes.length < 37 || MAGIC.some((b, i) => bytes[i] !== b)) throw fail('format');
+  const salt = bytes.slice(8, 24), iv = bytes.slice(24, 36), ct = bytes.slice(36);
+  const key = await deriveKey(password, salt);
+  try {
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct));
+  } catch (e) {
+    throw fail('password');
+  }
+}
+
+/* ------------------------------------------------------------------
+   PDF engine loader
+   ------------------------------------------------------------------ */
+let pdfjsReady = null;
+
+function loadPdfJs() {
+  if (!pdfjsReady) {
+    pdfjsReady = (async () => {
+      try {
+        const lib = await import(new URL(CONFIG.pdfjs.lib, document.baseURI).href);
+        lib.GlobalWorkerOptions.workerSrc = new URL(CONFIG.pdfjs.worker, document.baseURI).href;
+        return lib;
+      } catch (e) {
+        throw fail('viewer');
+      }
+    })();
+    pdfjsReady.catch(() => { pdfjsReady = null; });
+  }
+  return pdfjsReady;
+}
+
+function pdfOptions(data) {
+  const abs = p => new URL(p, document.baseURI).href;
+  return { data, cMapUrl: abs(CONFIG.pdfjs.cMapUrl), cMapPacked: true,
+    standardFontDataUrl: abs(CONFIG.pdfjs.standardFontDataUrl), wasmUrl: abs(CONFIG.pdfjs.wasmUrl) };
+}
+
+/* ------------------------------------------------------------------
+   Library
+   ------------------------------------------------------------------ */
+async function loadManifest() {
+  const res = await fetch(CONFIG.manifest, { cache: 'no-store' });
+  if (!res.ok) throw fail('manifest');
+  const data = await res.json();
+  return Array.isArray(data.documents) ? data.documents.filter(d => d && d.file) : [];
+}
+
+// A locked document is either the raw .pdflock file or the same bytes
+// base64-encoded inside a small .json file, for hosts that only serve text.
+async function lockedBytes(doc, res) {
+  if (!/\.json$/i.test(doc.file)) return new Uint8Array(await res.arrayBuffer());
+  try {
+    const bin = atob((await res.json()).pdflock);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch (e) {
+    throw fail('format');
+  }
+}
+
+async function showLibrary() {
+  showView('library');
+  const list = $('#docList');
+  list.replaceChildren(el('p', { class: 'muted', text: 'Loading\u2026' }));
+  try {
+    const docs = await loadManifest();
+    if (!docs.length) {
+      list.replaceChildren(el('p', { class: 'muted', text: 'No exams have been added yet.' }));
+      return;
+    }
+    list.replaceChildren(...docs.map(d =>
+      el('button', { class: 'doc', type: 'button', onclick: () => askPassword(d) },
+        el('span', { class: 'doc-icon', text: 'PDF' }),
+        el('span', { class: 'doc-title', text: d.title || d.file }),
+        el('span', { class: 'doc-lock', text: 'Password required' }))));
+  } catch (e) {
+    list.replaceChildren(el('p', { class: 'muted', text: 'The document list could not be loaded. Press Refresh to try again.' }));
+  }
+}
+
+function askPassword(doc) {
+  let busy = false;
+  const input = el('input', { type: 'password', class: 'field', autocomplete: 'off', placeholder: 'Password', 'aria-label': 'Password' });
+  const show = el('input', { type: 'checkbox', onchange: () => { input.type = show.checked ? 'text' : 'password'; } });
+  const msg = el('p', { class: 'error', role: 'alert' });
+  const openBtn = el('button', { class: 'btn primary', type: 'submit', text: 'Open' });
+  const messages = {
+    password: 'That password is not correct.',
+    load: 'This document could not be loaded. Tell your teacher.',
+    format: 'This document file is damaged. Tell your teacher.',
+    viewer: 'The PDF viewer could not start. Tell your teacher.'
+  };
+
+  const form = el('form', {
+    class: 'dialog',
+    onsubmit: async ev => {
+      ev.preventDefault();
+      if (busy) return;
+      busy = true; openBtn.disabled = true; openBtn.textContent = 'Opening\u2026'; msg.textContent = '';
+      try {
+        let res;
+        try { res = await fetch(CONFIG.pdfFolder + encodeURI(doc.file)); } catch (e) { throw fail('load'); }
+        if (!res.ok) throw fail('load');
+        const locked = await lockedBytes(doc, res);
+        const pdfBytes = await decryptPdf(locked, input.value.trim());
+        const lib = await loadPdfJs();
+        let pdf;
+        try { pdf = await lib.getDocument(pdfOptions(pdfBytes)).promise; } catch (e) { throw fail('format'); }
+        await openViewer(doc, pdf);
+        closeModal();
+      } catch (e) {
+        msg.textContent = messages[e.kind] || messages.load;
+        busy = false; openBtn.disabled = false; openBtn.textContent = 'Open';
+        input.focus(); input.select();
+      }
+    }
+  },
+    el('h2', { text: doc.title || doc.file }),
+    el('p', { text: 'Enter the password for this document.' }),
+    input,
+    el('label', { class: 'check' }, show, 'Show password'),
+    msg,
+    el('div', { class: 'actions' },
+      el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { if (!busy) closeModal(); } }),
+      openBtn));
+  openModal(form);
+  input.focus();
+}
+
+/* ------------------------------------------------------------------
+   Viewer
+   ------------------------------------------------------------------ */
+const V = {
+  pdf: null, pages: [], zoom: 1, scale: 1,
+  tool: 'hand',
+  color: { pen: PEN_COLORS[0], hl: HL_COLORS[0], text: PEN_COLORS[0] },
+  size: { pen: 1, hl: 1, text: 1 },
+  annots: new Map(),            // page number -> array of annotations
+  undo: [], redo: [],
+  editor: null
+};
+const pageOf = new WeakMap();
+const measureCtx = document.createElement('canvas').getContext('2d');
+const TEXT_FONT = 'Arial, Helvetica, sans-serif';
+
+const io = new IntersectionObserver(entries => {
+  for (const e of entries) {
+    const p = pageOf.get(e.target);
+    if (!p) continue;
+    if (e.isIntersecting) renderPage(p); else freePage(p);
+  }
+}, { root: $('#scroller'), rootMargin: '800px 0px' });
+
+function items(num) {
+  if (!V.annots.has(num)) V.annots.set(num, []);
+  return V.annots.get(num);
+}
+
+async function openViewer(doc, pdf) {
+  V.pdf = pdf; V.zoom = 1; V.annots = new Map(); V.undo = []; V.redo = []; V.pages = [];
+  $('#docTitle').textContent = doc.title || doc.file;
+  const host = $('#pages');
+  host.replaceChildren();
+  showView('viewer');
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n);
+    const vp = page.getViewport({ scale: 1 });
+    const canvas = blankCanvas('pdf'), ink = blankCanvas('ink');
+    const wrap = el('div', { class: 'page' }, canvas, ink);
+    const p = { num: n, page, wrap, canvas, ink, baseW: vp.width, baseH: vp.height, rendered: false, task: null };
+    pageOf.set(wrap, p);
+    bindInk(p);
+    host.append(wrap);
+    V.pages.push(p);
+  }
+  setTool('hand');
+  syncHistoryButtons();
+  $('#scroller').scrollTop = 0;
+  layout();
+}
+
+function blankCanvas(cls) {
+  const c = el('canvas', { class: cls });
+  c.width = 0; c.height = 0;
+  return c;
+}
+
+function layout() {
+  const first = V.pages[0];
+  if (!first) return;
+  const sc = $('#scroller');
+  const ratio = sc.scrollHeight ? sc.scrollTop / sc.scrollHeight : 0;
+  const avail = Math.max(320, sc.clientWidth - 32);
+  V.scale = Math.min(avail / first.baseW, 1.5) * V.zoom;
+  io.disconnect();
+  for (const p of V.pages) {
+    freePage(p);
+    p.wrap.style.width = Math.round(p.baseW * V.scale) + 'px';
+    p.wrap.style.height = Math.round(p.baseH * V.scale) + 'px';
+  }
+  for (const p of V.pages) io.observe(p.wrap);
+  sc.scrollTop = ratio * sc.scrollHeight;
+  $('#zoomLabel').textContent = Math.round(V.zoom * 100) + '%';
+  $('#zoomOut').disabled = V.zoom <= ZOOMS[0];
+  $('#zoomIn').disabled = V.zoom >= ZOOMS[ZOOMS.length - 1];
+  updatePageLabel();
+}
+
+function freePage(p) {
+  if (p.task) { try { p.task.cancel(); } catch (e) {} p.task = null; }
+  p.rendered = false;
+  if (p.canvas.width) {
+    const fresh = blankCanvas('pdf');
+    p.canvas.replaceWith(fresh);
+    p.canvas = fresh;
+  }
+  p.ink.width = 0; p.ink.height = 0;
+}
+
+async function renderPage(p) {
+  if (p.rendered || p.task) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const vp = p.page.getViewport({ scale: V.scale * dpr });
+  const canvas = p.canvas;
+  canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
+  p.ink.width = canvas.width; p.ink.height = canvas.height;
+  drawInk(p);
+  const task = p.page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport: vp });
+  p.task = task;
+  try {
+    await task.promise;
+    if (p.task === task) p.rendered = true;
+  } catch (e) {
+    /* cancelled or failed; it is retried the next time the page scrolls into view */
+  } finally {
+    if (p.task === task) p.task = null;
+  }
+}
+
+function updatePageLabel() {
+  const sc = $('#scroller');
+  const mark = sc.scrollTop + sc.clientHeight / 3;
+  let cur = 1;
+  for (const p of V.pages) { if (p.wrap.offsetTop <= mark) cur = p.num; else break; }
+  $('#pageLabel').textContent = V.pages.length ? `Page ${cur} of ${V.pages.length}` : '';
+}
+
+/* ---------- Drawing ---------- */
+function styleStroke(ctx, item, W) {
+  ctx.strokeStyle = item.color;
+  ctx.lineWidth = Math.max(1, item.w * W);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+}
+
+function drawSegment(p, item, i) {
+  if (!p.ink.width) return;
+  const ctx = p.ink.getContext('2d'), W = p.ink.width, H = p.ink.height;
+  const a = item.pts[Math.max(0, i - 1)], b = item.pts[i];
+  styleStroke(ctx, item, W);
+  ctx.beginPath();
+  ctx.moveTo(a[0] * W, a[1] * H);
+  ctx.lineTo(b[0] * W + (a === b ? 0.01 : 0), b[1] * H);
+  ctx.stroke();
+}
+
+function drawInk(p) {
+  if (!p.ink.width) return;
+  const ctx = p.ink.getContext('2d'), W = p.ink.width, H = p.ink.height;
+  ctx.clearRect(0, 0, W, H);
+  for (const item of items(p.num)) {
+    if (item.type === 'stroke') {
+      styleStroke(ctx, item, W);
+      ctx.beginPath();
+      ctx.moveTo(item.pts[0][0] * W, item.pts[0][1] * H);
+      if (item.pts.length === 1) ctx.lineTo(item.pts[0][0] * W + 0.01, item.pts[0][1] * H);
+      for (let i = 1; i < item.pts.length; i++) ctx.lineTo(item.pts[i][0] * W, item.pts[i][1] * H);
+      ctx.stroke();
+    } else if (item.type === 'text') {
+      const size = item.size * W;
+      ctx.font = `${size}px ${TEXT_FONT}`;
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = item.color;
+      item.text.split('\n').forEach((line, i) => ctx.fillText(line, item.x * W, item.y * H + i * size * 1.25));
+    }
+  }
+}
+
+function redrawPage(num) { const p = V.pages[num - 1]; if (p) drawInk(p); }
+function redrawAll() { for (const p of V.pages) drawInk(p); }
+
+function pointOn(p, ev) {
+  const r = p.ink.getBoundingClientRect();
+  return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height];
+}
+
+function bindInk(p) {
+  let active = null;
+  const ink = p.ink;
+
+  // Keep the browser from moving keyboard focus off a note that was just placed.
+  ink.addEventListener('mousedown', ev => ev.preventDefault());
+
+  ink.addEventListener('pointerdown', ev => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    const tool = V.tool;
+    if (tool === 'hand') return;
+    ev.preventDefault();
+    if (tool === 'text') { startText(p, ev); return; }
+    try { ink.setPointerCapture(ev.pointerId); } catch (e) {}
+    if (tool === 'erase') { active = { erase: true }; eraseAt(p, ev); return; }
+    const item = { type: 'stroke', tool, color: V.color[tool], w: SIZES[tool][V.size[tool]], pts: [pointOn(p, ev)] };
+    items(p.num).push(item);
+    active = { item };
+    drawSegment(p, item, 0);
+  });
+
+  ink.addEventListener('pointermove', ev => {
+    if (!active) return;
+    if (active.erase) { eraseAt(p, ev); return; }
+    let evs = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [];
+    if (!evs.length) evs = [ev];
+    for (const e of evs) {
+      active.item.pts.push(pointOn(p, e));
+      drawSegment(p, active.item, active.item.pts.length - 1);
+    }
+  });
+
+  const end = () => {
+    if (!active) return;
+    if (active.item) pushUndo({ op: 'add', page: p.num, item: active.item });
+    active = null;
+  };
+  ink.addEventListener('pointerup', end);
+  ink.addEventListener('pointercancel', end);
+}
+
+/* ---------- Text notes ---------- */
+function startText(p, ev) {
+  if (V.editor) V.editor.finish(true);
+  const [x, y] = pointOn(p, ev);
+  const size = SIZES.text[V.size.text], color = V.color.text;
+  const ta = el('textarea', { class: 'note-editor', rows: '1', wrap: 'off', 'aria-label': 'Note text' });
+  ta.style.left = x * 100 + '%';
+  ta.style.top = y * 100 + '%';
+  ta.style.width = `calc(${(1 - x) * 100}% - 6px)`;
+  ta.style.fontSize = size * p.wrap.clientWidth + 'px';
+  ta.style.color = color;
+  let done = false;
+  const finish = save => {
+    if (done) return;
+    done = true;
+    V.editor = null;
+    const text = ta.value.replace(/\s+$/, '');
+    ta.remove();
+    if (save && text.trim()) {
+      const item = { type: 'text', color, size, x, y, text };
+      items(p.num).push(item);
+      pushUndo({ op: 'add', page: p.num, item });
+      drawInk(p);
+    }
+  };
+  ta.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') finish(false);
+  });
+  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; });
+  ta.addEventListener('blur', () => finish(true));
+  p.wrap.append(ta);
+  V.editor = { finish };
+  ta.focus();
+}
+
+/* ---------- Eraser ---------- */
+function distToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function hits(item, px, py, cw, ch) {
+  if (item.type === 'stroke') {
+    const reach = Math.max(item.w * cw / 2, 5) + 5;
+    const pts = item.pts;
+    if (pts.length === 1) return Math.hypot(px - pts[0][0] * cw, py - pts[0][1] * ch) <= reach;
+    for (let i = 1; i < pts.length; i++) {
+      if (distToSegment(px, py, pts[i - 1][0] * cw, pts[i - 1][1] * ch, pts[i][0] * cw, pts[i][1] * ch) <= reach) return true;
+    }
+    return false;
+  }
+  const size = item.size * cw;
+  measureCtx.font = `${size}px ${TEXT_FONT}`;
+  const lines = item.text.split('\n');
+  const w = Math.max(...lines.map(l => measureCtx.measureText(l).width));
+  const h = lines.length * size * 1.25;
+  const x0 = item.x * cw, y0 = item.y * ch;
+  return px >= x0 - 5 && px <= x0 + w + 5 && py >= y0 - 5 && py <= y0 + h + 5;
+}
+
+function eraseAt(p, ev) {
+  const r = p.ink.getBoundingClientRect();
+  const px = ev.clientX - r.left, py = ev.clientY - r.top;
+  const list = items(p.num);
+  let changed = false;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (hits(list[i], px, py, r.width, r.height)) {
+      const [item] = list.splice(i, 1);
+      pushUndo({ op: 'remove', page: p.num, item, index: i });
+      changed = true;
+    }
+  }
+  if (changed) drawInk(p);
+}
+
+/* ---------- Undo / redo ---------- */
+function cloneAnnots(map) { return new Map([...map].map(([k, v]) => [k, v.slice()])); }
+function hasAnnots() { for (const v of V.annots.values()) if (v.length) return true; return false; }
+
+function pushUndo(action) { V.undo.push(action); V.redo.length = 0; syncHistoryButtons(); }
+
+function applyAction(a, undoing) {
+  if (a.op === 'clear') {
+    V.annots = undoing ? cloneAnnots(a.snapshot) : new Map();
+    redrawAll();
+    return;
+  }
+  const list = items(a.page);
+  const adding = (a.op === 'add') !== undoing;
+  if (adding) {
+    const at = a.index == null ? list.length : Math.min(a.index, list.length);
+    list.splice(at, 0, a.item);
+  } else {
+    const i = list.indexOf(a.item);
+    if (i >= 0) list.splice(i, 1);
+  }
+  redrawPage(a.page);
+}
+
+function undo() { const a = V.undo.pop(); if (!a) return; applyAction(a, true); V.redo.push(a); syncHistoryButtons(); }
+function redo() { const a = V.redo.pop(); if (!a) return; applyAction(a, false); V.undo.push(a); syncHistoryButtons(); }
+
+function syncHistoryButtons() {
+  $('#undoBtn').disabled = !V.undo.length;
+  $('#redoBtn').disabled = !V.redo.length;
+  $('#clearBtn').disabled = !hasAnnots();
+}
+
+/* ---------- Toolbar ---------- */
+function setTool(tool) {
+  if (V.editor) V.editor.finish(true);
+  V.tool = tool;
+  $('#viewer').dataset.tool = tool;
+  for (const b of document.querySelectorAll('.tool')) b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
+  renderOptions();
+}
+
+function renderOptions() {
+  const tool = V.tool;
+  const colors = $('#colors'), sizes = $('#sizes');
+  const drawing = tool === 'pen' || tool === 'hl' || tool === 'text';
+  colors.classList.toggle('invisible', !drawing);
+  sizes.classList.toggle('invisible', !drawing);
+  const key = drawing ? tool : 'pen';
+  const palette = key === 'hl' ? HL_COLORS : PEN_COLORS;
+  colors.replaceChildren(...palette.map((c, i) => {
+    const b = el('button', { class: 'swatch', type: 'button', 'aria-label': 'Color ' + (i + 1),
+      'aria-pressed': String(V.color[key] === c), onclick: () => { V.color[key] = c; renderOptions(); } });
+    b.style.background = c;
+    return b;
+  }));
+  sizes.replaceChildren(...['Small', 'Medium', 'Large'].map((name, i) => {
+    const dot = el('i');
+    dot.style.width = dot.style.height = (6 + i * 5) + 'px';
+    return el('button', { class: 'tb size', type: 'button', 'aria-label': name + ' size',
+      'aria-pressed': String(V.size[key] === i), onclick: () => { V.size[key] = i; renderOptions(); } }, dot);
+  }));
+}
+
+function stepZoom(dir) {
+  let i = ZOOMS.indexOf(V.zoom);
+  if (i < 0) i = ZOOMS.indexOf(1);
+  const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + dir))];
+  if (next === V.zoom) return;
+  if (V.editor) V.editor.finish(true);
+  V.zoom = next;
+  layout();
+}
+
+async function requestClose() {
+  if (V.editor) V.editor.finish(true);
+  if (hasAnnots()) {
+    const ok = await confirmDialog('Close this document?', 'Your highlights and notes will be erased. They cannot be brought back.', 'Close document');
+    if (!ok) return;
+  }
+  closeViewer();
+}
+
+function closeViewer() {
+  io.disconnect();
+  for (const p of V.pages) freePage(p);
+  if (V.pdf) { try { V.pdf.destroy(); } catch (e) {} }
+  V.pdf = null; V.pages = []; V.annots = new Map(); V.undo = []; V.redo = [];
+  $('#pages').replaceChildren();
+  $('#docTitle').textContent = '';
+  showLibrary();
+}
+
+/* ------------------------------------------------------------------
+   Teacher tools
+   ------------------------------------------------------------------ */
+const T = { docs: [] };
+
+async function showTeacher() {
+  showView('teacher');
+  if (CONFIG.hosted) {
+    $('#hostedNote').hidden = false;
+    for (const n of document.querySelectorAll('.selfhost')) n.hidden = true;
+    return;
+  }
+  try { T.docs = await loadManifest(); } catch (e) { T.docs = []; }
+  renderTeacherList();
+}
+
+function renderTeacherList() {
+  const host = $('#tList');
+  if (!T.docs.length) { host.replaceChildren(el('p', { class: 'muted', text: 'No documents yet.' })); return; }
+  host.replaceChildren(...T.docs.map((d, i) =>
+    el('div', { class: 'row' },
+      el('div', {}, el('strong', { text: d.title || d.file }), el('small', { text: CONFIG.pdfFolder + d.file })),
+      el('button', { class: 'btn small', type: 'button', text: 'Remove', onclick: () => { T.docs.splice(i, 1); renderTeacherList(); } }))));
+}
+
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function slug(s) {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+}
+
+function teacherStatus(text, good) {
+  const s = $('#tStatus');
+  s.textContent = text;
+  s.className = 'status ' + (good ? 'good' : 'bad');
+}
+
+async function addDocument(ev) {
+  ev.preventDefault();
+  const title = $('#tTitle').value.trim();
+  const file = $('#tFile').files[0];
+  const pass = $('#tPass').value.trim();
+  if (!title || !file || !pass) { teacherStatus('Fill in the title, the PDF and the password.', false); return; }
+  if (!(window.crypto && crypto.subtle)) { teacherStatus('Open this page over https to lock files.', false); return; }
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const head = String.fromCharCode(...bytes.subarray(0, 1024));
+    if (!head.includes('%PDF')) { teacherStatus('That file does not look like a PDF.', false); return; }
+    const locked = await encryptPdf(bytes, pass);
+    const base = slug(title) || 'document';
+    let name = base + '.pdflock', n = 2;
+    while (T.docs.some(d => d.file === name)) name = `${base}-${n++}.pdflock`;
+    download(new Blob([locked], { type: 'application/octet-stream' }), name);
+    T.docs.push({ title, file: name });
+    renderTeacherList();
+    $('#addForm').reset();
+    teacherStatus(`Locked. ${name} was downloaded: upload it to the pdfs folder, then download and upload files.json.`, true);
+  } catch (e) {
+    teacherStatus('Something went wrong while locking that file.', false);
+  }
+}
+
+async function loadLocalManifest(ev) {
+  const file = ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    T.docs = Array.isArray(data.documents) ? data.documents.filter(d => d && d.file) : [];
+    renderTeacherList();
+  } catch (e) {
+    teacherStatus('That files.json could not be read.', false);
+  }
+}
+
+/* ------------------------------------------------------------------
+   Wiring
+   ------------------------------------------------------------------ */
+function route() {
+  if (location.hash === '#teacher') showTeacher();
+  else if (V.pdf) showView('viewer');
+  else showLibrary();
+}
+
+$('#refreshBtn').addEventListener('click', showLibrary);
+$('#closeBtn').addEventListener('click', requestClose);
+for (const b of document.querySelectorAll('.tool')) b.addEventListener('click', () => setTool(b.dataset.tool));
+$('#undoBtn').addEventListener('click', undo);
+$('#redoBtn').addEventListener('click', redo);
+$('#clearBtn').addEventListener('click', async () => {
+  if (V.editor) V.editor.finish(true);
+  if (!hasAnnots()) return;
+  const ok = await confirmDialog('Clear everything?', 'This removes every highlight, drawing and note from this document.', 'Clear all');
+  if (!ok) return;
+  const snapshot = cloneAnnots(V.annots);
+  V.annots = new Map();
+  redrawAll();
+  pushUndo({ op: 'clear', snapshot });
+});
+$('#zoomOut').addEventListener('click', () => stepZoom(-1));
+$('#zoomIn').addEventListener('click', () => stepZoom(1));
+
+let scrollTick = false;
+$('#scroller').addEventListener('scroll', () => {
+  if (scrollTick) return;
+  scrollTick = true;
+  requestAnimationFrame(() => { scrollTick = false; updatePageLabel(); });
+});
+
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (V.pdf && !V.editor) layout(); }, 200);
+});
+
+document.addEventListener('keydown', ev => {
+  if (!V.pdf || !$('#modal').hidden) return;
+  const mod = ev.ctrlKey || ev.metaKey;
+  if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); }
+  else if (mod && ev.key.toLowerCase() === 'y') { ev.preventDefault(); redo(); }
+});
+
+document.addEventListener('contextmenu', ev => { if (V.pdf) ev.preventDefault(); });
+
+$('#addForm').addEventListener('submit', addDocument);
+$('#tDownload').addEventListener('click', () => {
+  download(new Blob([JSON.stringify({ documents: T.docs }, null, 2) + '\n'], { type: 'application/json' }), 'files.json');
+});
+$('#tLoad').addEventListener('change', loadLocalManifest);
+
+window.addEventListener('hashchange', route);
+route();
+</script>
+</body>
+</html>
