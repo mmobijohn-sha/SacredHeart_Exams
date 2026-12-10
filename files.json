@@ -1,3 +1,5 @@
 {
-  "documents": []
+  "documents": [
+    { "title": "Sample document (password: sample)", "file": "sample-document.pdflock" }
+  ]
 }
