@@ -1,5 +1,9 @@
 {
   "documents": [
-    { "title": "AP Cybersecurity", "file": "ap-cybersecurity.pdflock" }
+    { "title": "AP Cybersecurity", "file": "ap-cybersecurity.pdflock" },
+    { "title": "Grade 11 English Language Arts Sample Exam", "file": "grade-11-english-sample-exam.pdflock" },
+    { "title": "Grade 11 Mathematics Sample Exam", "file": "grade-11-math-sample-exam.pdflock" },
+    { "title": "Grade 11 Science Sample Exam", "file": "grade-11-science-sample-exam.pdflock" },
+    { "title": "Grade 11 Social Studies Sample Exam", "file": "grade-11-social-studies-sample-exam.pdflock" }
   ]
 }
